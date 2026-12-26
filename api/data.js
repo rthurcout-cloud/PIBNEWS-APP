@@ -4,19 +4,11 @@
 //   POST /api/data  -> salva  { gravacoes, pessoas, cortes, cultos }
 // Segurança: se a variável de ambiente ACCESS_CODE estiver definida, exige o header x-access-code.
 
-const KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+const { KV_URL, KV_TOKEN, kv } = require('./_util');
 const DATA_KEY = 'controle-gravacoes:data';
-
-async function kv(command) {
-  const res = await fetch(KV_URL, {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + KV_TOKEN, 'Content-Type': 'application/json' },
-    body: JSON.stringify(command)
-  });
-  if (!res.ok) throw new Error('KV ' + res.status + ': ' + (await res.text()));
-  return res.json();
-}
+// Carimbo trocado a cada gravação: o app manda ?v=<carimbo que já tem> e, se nada mudou, o banco só lê esse carimbo
+// em vez do banco inteiro (~0,5 MB). Quem lê sem ?v= (robôs, versão antiga) continua recebendo tudo.
+const VERSAO_KEY = 'controle-gravacoes:versao';
 
 module.exports = async (req, res) => {
   const required = process.env.ACCESS_CODE || '';
@@ -31,9 +23,16 @@ module.exports = async (req, res) => {
   }
   try {
     if (req.method === 'GET') {
-      const out = await kv(['GET', DATA_KEY]);
-      const data = out && out.result ? JSON.parse(out.result) : { gravacoes: [], pessoas: [] };
       res.setHeader('Cache-Control', 'no-store');
+      const tem = String((req.query && req.query.v) || '');
+      if (tem) {
+        const v = await kv(['GET', VERSAO_KEY]);
+        if (v && v.result && String(v.result) === tem) { res.status(200).json({ igual: true }); return; }
+      }
+      const out = await kv(['MGET', DATA_KEY, VERSAO_KEY]);
+      const [bruto, versao] = (out && out.result) || [];
+      const data = bruto ? JSON.parse(bruto) : { gravacoes: [], pessoas: [] };
+      if (versao) res.setHeader('X-Versao', String(versao));
       res.status(200).json(data);
       return;
     }
@@ -52,8 +51,9 @@ module.exports = async (req, res) => {
         const d = atual && atual.result ? JSON.parse(atual.result) : {};
         CHAVES.forEach(k => { if (!safe[k]) safe[k] = Array.isArray(d[k]) ? d[k] : []; });
       }
-      await kv(['SET', DATA_KEY, JSON.stringify(safe)]);
-      res.status(200).json({ ok: true });
+      const versao = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      await kv(['MSET', DATA_KEY, JSON.stringify(safe), VERSAO_KEY, versao]);   // os dois juntos, numa operação só
+      res.status(200).json({ ok: true, versao });
       return;
     }
     res.status(405).json({ error: 'metodo_nao_suportado' });

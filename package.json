@@ -7,6 +7,7 @@
     "node": "24.x"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.0.0",
     "web-push": "^3.6.7"
   }
 }

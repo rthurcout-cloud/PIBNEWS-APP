@@ -1,11 +1,14 @@
 // Ajudantes das funções de aviso (o "_" no nome faz a Vercel não tratar este arquivo como endereço).
-const KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-const KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+// Com DATABASE_URL (Neon), os dados vão pro Neon; sem ela, continua no Upstash. Pra voltar atrás, basta tirar a variável e publicar de novo.
+const NEON = !!process.env.DATABASE_URL;
+const KV_URL = NEON ? 'neon' : process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+const KV_TOKEN = NEON ? 'neon' : process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
 
 // Chaves próprias dos avisos: NÃO mexem na chave dos dados do app (controle-gravacoes:data).
 const KEYS = { push: 'controle-gravacoes:push', avisos: 'controle-gravacoes:avisos', dedupe: 'controle-gravacoes:avisado:' };
 
 async function kv(command) {
+  if (NEON) return require('./_neon').kv(command);
   const res = await fetch(KV_URL, {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + KV_TOKEN, 'Content-Type': 'application/json' },

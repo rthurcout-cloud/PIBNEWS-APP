@@ -672,6 +672,7 @@ function pedirCodigo(msg) {
   return true;
 }
 
+let versaoDados = '';   // carimbo dos dados que estão na tela (vazio = pede tudo)
 async function carregarDoServidor() {
   setSync('conectando');
   while (true) {
@@ -684,6 +685,7 @@ async function carregarDoServidor() {
     }
     if (!r.ok) { setSync('erro'); return false; }
     db = normalize(await r.json());
+    versaoDados = r.headers.get('x-versao') || '';
     setSync('ok');
     return true;
   }
@@ -705,7 +707,7 @@ async function enviarAoServidor() {
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(db)
     });
-    if (r.ok) setSync('ok');
+    if (r.ok) { versaoDados = (await r.json().catch(() => ({}))).versao || ''; setSync('ok'); }
     else { setSync('erro'); pendente = true; }          // não deu: segura o que está na tela e tenta de novo
   } catch (e) { setSync('off'); pendente = true; }
   enviando = false;
@@ -715,14 +717,18 @@ async function enviarAoServidor() {
 async function sincronizarBaixar() {
   if (document.querySelector('.overlay.open')) return; // não atrapalha edição
   if (enviando || pendente) return;
+  if (document.visibilityState !== 'visible') return;   // aba escondida não gasta o banco; ao voltar, atualiza na hora
   let r;
-  try { r = await fetch('/api/data', { headers: authHeaders() }); }
+  try { r = await fetch('/api/data' + (versaoDados ? '?v=' + encodeURIComponent(versaoDados) : ''), { headers: authHeaders() }); }
   catch (e) { setSync('off'); return; }
   if (!r.ok) { return; }
-  const novo = normalize(await r.json());
+  const corpo = await r.json();
+  if (corpo && corpo.igual) { setSync('ok'); return; }   // nada mudou
+  const novo = normalize(corpo);
   // 05/11/2026: se mexeram no app enquanto essa leitura rodava (ex.: colou um link), o que está na tela manda;
   // antes a leitura atrasada apagava o culto recém-enviado e ele só aparecia na segunda tentativa
   if (enviando || pendente) return;
+  versaoDados = r.headers.get('x-versao') || '';
   if (JSON.stringify(novo) !== JSON.stringify(db)) {
     db = novo;
     renderTudo();
@@ -1737,7 +1743,7 @@ async function ultimosAvisos() {
 (async function boot() {
   const ok = await carregarDoServidor();
   renderTudo();
-  if (ok) setInterval(sincronizarBaixar, 7000);
+  if (ok) setInterval(sincronizarBaixar, 30000);
 })();
 
 // Sempre atualizado (15/10/2026): ao voltar pro app, puxa os dados na hora; se saiu versão nova do app, recarrega sozinho
